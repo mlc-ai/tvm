@@ -110,7 +110,64 @@ def test_mbarrier_remote_view_codegen():
     with tvm.target.Target("cuda"):
         src, _ = _get_source(test_remote_view)
         assert "tvm_builtin_ptx_mapa_u64" in src
-        assert "tvm_builtin_ptx_mbarrier_arrive" in src
+        assert "tvm_builtin_ptx_mbarrier_arrive_remote" in src
+        assert "mbarrier.arrive.shared::cluster.b64" in src
+        assert 'asm volatile("mbarrier.arrive.shared.b64' not in src
+
+
+@pytest.mark.gpu
+@pytest.mark.skipif(not env.has_cuda_compute(10), reason="need cuda compute >= 10.0")
+def test_tma_mbarrier_remote_view_codegen():
+    from tvm.tirx.lang.pipeline import TMABar
+
+    # fmt: off
+    @T.prim_func
+    def test_remote_view():
+        T.device_entry()
+        T.cta_id([2])
+        T.thread_id([128])
+        pool = T.SMEMPool()
+        bar = TMABar(pool, 1)
+        pool.commit()
+        remote_bar = bar.remote_view(0)
+        remote_bar.arrive(0, tx_count=128)
+    # fmt: on
+
+    with tvm.target.Target("cuda"):
+        src, _ = _get_source(test_remote_view)
+        assert "tvm_builtin_ptx_mbarrier_arrive_expect_tx_remote" in src
+        assert "mbarrier.arrive.expect_tx.shared::cluster.b64" in src
+        assert 'asm volatile("mbarrier.arrive.expect_tx.shared.b64' not in src
+
+
+def test_mbarrier_remote_view_rejects_local_only_operations():
+    from tvm.tirx.lang.pipeline import MBarrier
+
+    with pytest.raises(tvm.error.DiagnosticError, match=r"remote_view\(\) cannot be initialized"):
+        # fmt: off
+        @T.prim_func
+        def invalid_init():
+            T.device_entry()
+            T.cta_id([2])
+            T.thread_id([128])
+            pool = T.SMEMPool()
+            bar = MBarrier(pool, 1)
+            remote_bar = bar.remote_view(0)
+            remote_bar.init(1)
+        # fmt: on
+
+    with pytest.raises(tvm.error.DiagnosticError, match="cannot also specify cta_id"):
+        # fmt: off
+        @T.prim_func
+        def ambiguous_arrive():
+            T.device_entry()
+            T.cta_id([2])
+            T.thread_id([128])
+            pool = T.SMEMPool()
+            bar = MBarrier(pool, 1)
+            remote_bar = bar.remote_view(0)
+            remote_bar.arrive(0, cta_id=1)
+        # fmt: on
 
 
 @pytest.mark.gpu
